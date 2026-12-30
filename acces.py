@@ -163,6 +163,9 @@ API_OUVERTES = {
     "/api/auth/captcha": "l'anti-robot précède la création du compte",
     "/api/auth/register": "sans elle, aucun compte ne peut être demandé",
     "/api/auth/login": "sans elle, aucun compte ne peut servir",
+    "/api/auth/mfa": "second temps de la connexion : la session n'est pas "
+                     "encore ouverte, et n'y répond que qui a déjà donné le "
+                     "bon mot de passe",
     "/api/auth/logout": "se déconnecter ne doit jamais échouer",
     "/api/auth/me": "dit à la page si l'on est connecté — y compris « non »",
     "/api/auth/forgot": "un mot de passe perdu enfermerait le client dehors",

@@ -168,6 +168,17 @@ Guide complet (base Render Postgres, instance privée, presets par éditeur, ser
 
 > Aucune donnée réelle ne doit transiter par la page de démonstration publique — voir la note de cadrage.
 
+### Double authentification et sessions
+
+- Un administrateur l'active sur `/admin/double-authentification` (mot de passe, application TOTP,
+  dix codes de secours affichés une seule fois). Le secret est chiffré avec une clé dérivée de
+  `FLASK_SECRET_KEY` : **changer cette clé oblige à réactiver** la double authentification.
+- `ADMIN_MFA_OBLIGATOIRE=1` l'exige de tous les administrateurs. À poser après avoir activé la sienne.
+- Téléphone et codes perdus : un autre administrateur la retire depuis `/admin/comptes`. À défaut,
+  poser `ADMIN_MFA_RESET=1` sur Render, redémarrer, se connecter, **puis supprimer la variable**.
+- Changer le mot de passe ou le second facteur ferme toutes les sessions ouvertes. Au premier
+  déploiement de cette règle, chacun doit se reconnecter une fois.
+
 ## Déploiement Render
 
 1. Connecter ce dépôt à Render (dashboard → New → Blueprint).

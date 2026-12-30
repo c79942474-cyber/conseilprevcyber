@@ -23,13 +23,23 @@ sys.path.insert(0, ICI)
 ORIGINE = {"Origin": "http://localhost"}
 
 
+def connecter(s, email):
+    """Ouvre une session comme le fait la connexion : par la même fonction.
+
+    Écrire « user_email » à la main ne suffit plus — une session porte aussi
+    l'empreinte du compte — et c'est heureux : une règle qui fabriquerait sa
+    session autrement que le site n'éprouverait pas celle du site."""
+    import auth
+    auth.ouvrir_session(s, email)
+
+
 def _client(email=None):
     import app
     app.app.config["TESTING"] = True
     c = app.app.test_client()
     if email:
         with c.session_transaction() as s:
-            s["user_email"] = email
+            connecter(s, email)
     return c
 
 

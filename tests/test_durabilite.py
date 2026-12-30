@@ -37,7 +37,7 @@ import datacenter as dc  # noqa: E402
 import durabilite as du  # noqa: E402
 import rag_store  # noqa: E402
 import app as A  # noqa: E402
-from conftest import ADMIN_EMAIL, _assurer_admin  # noqa: E402
+from conftest import connecter, ADMIN_EMAIL, _assurer_admin  # noqa: E402
 
 PROFIL = {"puissance_it_kw": 50000, "pays": "FR",
           "refroidissement": "tour_evaporative", "taux_charge": 0.65}
@@ -52,7 +52,7 @@ def client():
     A.app.config["TESTING"] = True
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = ADMIN_EMAIL
+        connecter(s, ADMIN_EMAIL)
     return c
 
 

@@ -73,6 +73,7 @@
         <div class="stat" style="--sc:linear-gradient(90deg,var(--cyan),var(--teal))"><div class="lbl">Total</div><div class="val" id="kTotal">—</div></div>
       </div>
 
+      <p class="lead" style="font-size:14px;margin:0 0 16px">Votre compte&nbsp;: <a href="/admin/double-authentification" style="color:var(--cyan)">gérer la double authentification</a>.</p>
       <div id="notice"></div>
       <div class="topbar">
         <div class="sec-title" style="margin:0">Liste des comptes</div>
@@ -115,11 +116,12 @@
         if(!u.approved&&!u.email_verified) acts.push('<button class="p" data-a="approve" data-e="'+esc(u.email)+'" title="Approuver sans attendre la confirmation email">Approuver</button>');
         if(u.role!=='admin') acts.push('<button data-a="make_admin" data-e="'+esc(u.email)+'">Promouvoir admin</button>');
         else acts.push('<button data-a="make_user" data-e="'+esc(u.email)+'">Rétrograder</button>');
+        if(u.mfa) acts.push('<button data-a="mfa_reset" data-e="'+esc(u.email)+'">Retirer le second facteur</button>');
         acts.push('<button class="danger" data-a="delete" data-e="'+esc(u.email)+'">Supprimer</button>');
         }
         return '<tr><td><div class="who">'+esc(u.name||'—')+'</div><div class="sub">'+esc(u.email)+(u.org?(' · '+esc(u.org)):'')+'</div></td>'
           +'<td>'+statusPill(u)+'</td>'
-          +'<td>'+(u.role==='admin'?'<span class="pill adm">admin</span>':'<span class="pill">utilisateur</span>')+'</td>'
+          +'<td>'+(u.role==='admin'?'<span class="pill adm">admin'+(u.mfa?' · 2FA':'')+'</span>':'<span class="pill">utilisateur</span>')+'</td>'
           +'<td class="sub">'+fmt(u.created_at)+'</td><td class="sub">'+fmt(u.last_login)+'</td>'
           +'<td><div class="act">'+acts.join('')+'</div></td></tr>';
       }).join('');
@@ -140,6 +142,7 @@
       var action=b.getAttribute('data-a'), email=b.getAttribute('data-e');
       if(action==='delete'&&!confirm('Supprimer définitivement le compte '+email+' ?'))return;
       if(action==='suspend'&&!confirm('Suspendre l\'accès de '+email+' ?'))return;
+      if(action==='mfa_reset'&&!confirm('Retirer la double authentification de '+email+' ? Vérifiez son identité avant.'))return;
       var opts=action==='delete'?{method:'DELETE'}:{method:'PATCH',headers:{'content-type':'application/json'},body:JSON.stringify({action:action})};
       fetch('/api/admin/users/'+encodeURIComponent(email),opts)
         .then(function(r){return r.json().then(function(j){return {s:r.status,j:j};});})

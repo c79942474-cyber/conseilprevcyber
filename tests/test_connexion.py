@@ -29,6 +29,7 @@ from werkzeug.security import generate_password_hash
 ICI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ICI)
 
+from conftest import connecter  # noqa: E402
 import auth  # noqa: E402
 import app as A  # noqa: E402
 
@@ -264,7 +265,7 @@ def test_next_absolu_ou_protocole_relatif_est_ignore(client):
     repartir hors du site."""
     _poser(VISITEUR, email_verified=True, approved=True, role="user")
     with client.session_transaction() as s:
-        s["user_email"] = VISITEUR
+        connecter(s, VISITEUR)
     try:
         for hostile in ("https://evil.example/phishing", "//evil.example/phishing",
                         "http://evil.example", "/\\evil.example"):
@@ -288,7 +289,7 @@ def test_next_interne_est_respecte(client):
     interne légitime doit rester suivi."""
     _poser(VISITEUR, email_verified=True, approved=True, role="user")
     with client.session_transaction() as s:
-        s["user_email"] = VISITEUR
+        connecter(s, VISITEUR)
     try:
         r = client.get("/connexion", query_string={"next": "/vos-projets"})
         assert r.headers["Location"] == "/vos-projets"
