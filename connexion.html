@@ -71,6 +71,11 @@
         <button class="btn btn-p" type="submit">Se connecter</button>
         <div class="secnote"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="10" rx="2"></rect><path d="M8 10V7a4 4 0 0 1 8 0v3"></path></svg>Connexion chiffrée · protection anti-bruteforce · session sécurisée.</div>
       </form>
+      <form id="f2" class="form" style="display:none;max-width:none;background:none;border:none;padding:0">
+        <div class="field"><label for="code2">Code de votre application</label><input id="code2" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false" maxlength="14" required></div>
+        <button class="btn btn-p" type="submit">Valider</button>
+        <p style="font-size:12.5px;color:var(--muted2);margin-top:12px">Téléphone indisponible&nbsp;? Saisissez l'un de vos codes de secours.</p>
+      </form>
       <div class="authlinks">
         <a href="/mot-de-passe-oublie">Mot de passe oublié&nbsp;?</a>
         <a href="/inscription">Créer un compte</a>
@@ -212,6 +217,7 @@
         .then(function(o){
           if(o.j && o.j.ok){ location.href=nextUrl; return; }
           fini();
+          if(o.j && o.j.mfa){ demanderCode(o.j.message); return; }
           if(o.j){ show(o.j.message||o.j.error||'Échec de la connexion.','err'); return; }
           show('Le serveur a répondu une erreur (HTTP '+o.s+'), pas un refus de '
              + 'vos identifiants. Réessayez dans un instant — le service peut '
@@ -221,6 +227,28 @@
           fini();
           show('Le serveur n’a pas répondu. Vérifiez votre connexion, puis réessayez.','err');
         });
+    });
+    /* SECONDE ÉTAPE. Le mot de passe est accepté, la session n'est pas ouverte :
+       seul le serveur le sait, et c'est lui qui refuse tant que le code manque. */
+    var f1=document.getElementById('f'), f2=document.getElementById('f2'), c2=document.getElementById('code2');
+    function demanderCode(t){
+      f1.style.display='none'; f2.style.display='block'; show(t||'Saisissez le code de votre application.','ok');
+      document.getElementById('password').value=''; c2.value=''; c2.focus();
+    }
+    var envoi=false;
+    f2.addEventListener('submit',function(e){
+      e.preventDefault(); if(envoi) return; envoi=true;
+      var b=f2.querySelector('button'); b.disabled=true;
+      fetch('/api/auth/mfa',{method:'POST',headers:{'content-type':'application/json'},
+        body:JSON.stringify({code:c2.value})})
+        .then(function(r){return r.json();})
+        .then(function(j){
+          if(j.ok){ location.href=nextUrl; return; }
+          envoi=false; b.disabled=false; show(j.message||j.error||'Code refusé.','err');
+          if(j.recommencer){ f2.style.display='none'; f1.style.display='block'; document.getElementById('password').focus(); }
+          else { c2.value=''; c2.focus(); }
+        })
+        .catch(function(){ envoi=false; b.disabled=false; show('Le serveur n’a pas répondu. Réessayez.','err'); });
     });
   })();
   </script>

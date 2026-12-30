@@ -90,6 +90,15 @@ services:
       # n'existe pas ; modifiable ensuite via « mot de passe oublié »).
       - key: ADMIN_PASSWORD
         sync: false
+      # Double authentification EXIGÉE de tous les administrateurs (« 1 »).
+      # À poser APRÈS avoir activé la vôtre sur /admin/double-authentification.
+      - key: ADMIN_MFA_OBLIGATOIRE
+        sync: false
+      # Secours : « 1 » retire au démarrage le second facteur du compte
+      # ADMIN_EMAIL (téléphone et codes de secours perdus). À SUPPRIMER après
+      # usage, sans quoi chaque démarrage l'efface de nouveau.
+      - key: ADMIN_MFA_RESET
+        sync: false
       # URL publique (liens des emails de confirmation / réinitialisation).
       - key: PUBLIC_BASE_URL
         sync: false

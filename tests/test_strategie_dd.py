@@ -46,7 +46,7 @@ sys.path.insert(0, ICI)
 
 import strategie_dd as S  # noqa: E402
 import app as A  # noqa: E402
-from conftest import ADMIN_EMAIL, _assurer_admin  # noqa: E402
+from conftest import connecter, ADMIN_EMAIL, _assurer_admin  # noqa: E402
 
 PROFIL = {"puissance_it_kw": 20000, "pays": "FR",
           "refroidissement": "tour_evaporative", "taux_charge": 0.7}
@@ -67,7 +67,7 @@ def client():
     A.app.config["TESTING"] = True
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = ADMIN_EMAIL
+        connecter(s, ADMIN_EMAIL)
     return c
 
 

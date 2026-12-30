@@ -33,6 +33,7 @@ ICI = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ICI)
 
 import acces  # noqa: E402
+from conftest import connecter  # noqa: E402
 import app as A  # noqa: E402
 
 H = {"Origin": "http://localhost"}
@@ -378,7 +379,7 @@ def test_un_compte_inscrit_mais_NON_VALIDE_n_ouvre_aucune_page(
 
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = NOUVELLE["email"]
+        connecter(s, NOUVELLE["email"])
     assert c.get(ferme).status_code == 302, "inscrit, non confirmé : refusé"
 
     # Adresse confirmée, mais pas encore validée par l'administrateur.
@@ -410,7 +411,7 @@ def test_la_validation_par_l_administrateur_ouvre_ET_PREVIENT_le_client(
 
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = NOUVELLE["email"]
+        connecter(s, NOUVELLE["email"])
     assert c.get(FERMEES[0]).status_code == 200, "validé : la page s'ouvre"
 
 

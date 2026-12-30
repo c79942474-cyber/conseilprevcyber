@@ -38,7 +38,7 @@ sys.path.insert(0, ICI)
 import app as A  # noqa: E402
 import checklist_62443 as C  # noqa: E402
 import maturite_ot as M  # noqa: E402
-from conftest import ADMIN_EMAIL, _assurer_admin  # noqa: E402
+from conftest import connecter, ADMIN_EMAIL, _assurer_admin  # noqa: E402
 
 H = {"Origin": "http://localhost", "Referer": "http://localhost/x"}
 
@@ -53,7 +53,7 @@ def client():
     _assurer_admin()
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = ADMIN_EMAIL
+        connecter(s, ADMIN_EMAIL)
     A._ip_rate._hits.clear()
     yield c
     A._ip_rate._hits.clear()

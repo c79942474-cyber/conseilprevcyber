@@ -52,6 +52,13 @@ def assurer_admin():
                        "created_at": 0, "last_login": None})
 
 
+def _seance(email):
+    import auth
+    s = {}
+    auth.ouvrir_session(s, email)
+    return s
+
+
 def cookie_de_session():
     """Le même cookie que produirait une connexion — signé par l'application.
 
@@ -62,7 +69,7 @@ def cookie_de_session():
     from flask.sessions import SecureCookieSessionInterface
     s = SecureCookieSessionInterface().get_signing_serializer(A.app)
     return A.app.config.get("SESSION_COOKIE_NAME", "session"), \
-        s.dumps({"user_email": ADMIN})
+        s.dumps(_seance(ADMIN))
 
 
 def attendre(url, essais=60):

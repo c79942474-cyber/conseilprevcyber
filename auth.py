@@ -30,6 +30,7 @@ une confirmation dont rien ne l'avisait.
 Stockage : PostgreSQL si DATABASE_URL est défini (persistant), sinon fichier JSON local.
 """
 import functools
+import hashlib
 import html as html_lib
 import json
 import logging
@@ -46,6 +47,8 @@ import requests
 from flask import (Blueprint, Response, jsonify, make_response, redirect, request,
                    send_from_directory, session)
 from werkzeug.security import check_password_hash, generate_password_hash
+
+import double_facteur
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 auth_bp = Blueprint("auth", __name__)
@@ -70,6 +73,13 @@ RESET_VALIDITY_H = 2
 # session administrateur.
 APPROVE_VALIDITY_H = 24 * 30
 _MS = 1000
+# SECOND FACTEUR. Facultatif tant que l'exploitant n'a pas activé le sien :
+# l'imposer d'emblée l'enverrait sur une page d'enrôlement au premier accès.
+# Une fois activé, ADMIN_MFA_OBLIGATOIRE=1 l'exige de TOUS les administrateurs.
+MFA_OBLIGATOIRE = os.environ.get("ADMIN_MFA_OBLIGATOIRE", "").strip() == "1"
+# Entre le mot de passe et le code : au-delà, on recommence depuis le début.
+MFA_ATTENTE_S = 300
+MFA_ESSAIS = dict(limit=6, window=600)
 
 # ---------------------------------------------------------------- utilitaires ---
 def _now_ms():
@@ -188,7 +198,10 @@ client_ip = _client_ip
 _FIELDS = ["email", "name", "org", "password_hash", "email_verified", "approved",
            "role", "verify_token", "verify_expire", "approve_token",
            "approve_expire", "reset_token", "reset_expire", "created_at",
-           "last_login"]
+           "last_login",
+           # Second facteur : secret chiffré, secret en cours d'enrôlement,
+           # empreintes des codes de secours, dernier pas accepté.
+           "mfa_secret", "mfa_attente", "mfa_secours", "mfa_pas"]
 
 
 class _JsonStore:
@@ -362,6 +375,10 @@ class _PgStore:
                 # d'approbation resterait absente là où elle compte le plus.
                 c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS "
                           "approve_expire BIGINT")
+                for colonne in ("mfa_secret TEXT", "mfa_attente TEXT",
+                                "mfa_secours TEXT", "mfa_pas BIGINT"):
+                    c.execute("ALTER TABLE users ADD COLUMN IF NOT EXISTS "
+                              + colonne)
             finally:
                 c.execute("SELECT pg_advisory_unlock(%s)", (self._LOCK_KEY,))
 
@@ -881,6 +898,26 @@ _USER_CACHE = {}
 _USER_CACHE_TTL = reglages.reel("AUTH_CACHE_TTL", 300, mini=0)
 
 
+def empreinte_session(u):
+    """Ce qui lie une session à l'état du compte au moment où elle s'est ouverte.
+
+    LE DÉFAUT CORRIGÉ. La session ne portait que l'adresse : changer un mot de
+    passe volé ne mettait personne dehors, et le voleur gardait son accès — que
+    chaque visite prolongeait de sept jours. L'empreinte couvre le mot de passe
+    et le second facteur : changer l'un ou l'autre ferme TOUTES les sessions
+    ouvertes avant. Le hachage est salé et lent à produire ; en publier une
+    empreinte dans un cookie signé n'apprend rien sur le mot de passe."""
+    matiere = "%s|%s" % (u.get("password_hash") or "", u.get("mfa_secret") or "")
+    return hashlib.sha256(matiere.encode("utf-8")).hexdigest()[:32]
+
+
+def ouvrir_session(s, email, u=None):
+    """Le SEUL endroit qui inscrit un compte dans une session."""
+    u = u or store.get(email) or {}
+    s["user_email"] = email
+    s["empreinte"] = empreinte_session(u)
+
+
 def current_user():
     email = session.get("user_email")
     if not email:
@@ -900,6 +937,10 @@ def current_user():
             return None
         u = cached[1]
     if not u or not (u.get("email_verified") and u.get("approved")):
+        return None
+    # Une session sans empreinte date d'avant cette règle : elle se rouvre.
+    if not secrets.compare_digest(str(session.get("empreinte") or ""),
+                                  empreinte_session(u)):
         return None
     return u
 
@@ -950,6 +991,10 @@ def login_required(f):
     return wrap
 
 
+_CHEMINS_ENROLEMENT = ("/admin/double-authentification", "/api/admin/mfa",
+                       "/api/admin/mfa/preparer", "/api/admin/mfa/activer")
+
+
 def admin_required(f):
     @functools.wraps(f)
     def wrap(*a, **k):
@@ -990,6 +1035,14 @@ def admin_required(f):
             # propre cause.
             rep.headers["Cache-Control"] = "no-store"
             return rep
+        # Couche 3 — second facteur exigé : sans lui, seul son enrôlement
+        # reste atteignable. Un compte qui l'a activé l'a déjà présenté pour
+        # ouvrir sa session.
+        if (MFA_OBLIGATOIRE and not u.get("mfa_secret")
+                and request.path not in _CHEMINS_ENROLEMENT):
+            if request.path.startswith("/api/"):
+                return jsonify(error="Activez d'abord la double authentification."), 403
+            return redirect("/admin/double-authentification")
         return f(*a, **k)
     wrap.auth_gated = True   # repère : page protégée (exclue du sitemap public)
     wrap.admin_gated = True  # repère PLUS FIN que auth_gated (que login_required
@@ -1606,7 +1659,20 @@ def api_login():
         return jsonify(error="Votre accès est en attente de validation par notre équipe."), 403
     guard.clear(key)
     session.clear()
-    session["user_email"] = email
+    if u.get("mfa_secret"):
+        # LE MOT DE PASSE EST BON, ET CE N'EST PAS ENCORE UNE CONNEXION. Rien
+        # dans cette session n'ouvre quoi que ce soit : `current_user` lit
+        # « user_email », qui n'y est pas.
+        session["mfa_en_cours"] = {"email": email, "depuis": int(time.time()),
+                                   "empreinte": empreinte_session(u)}
+        return jsonify(ok=False, mfa=True,
+                       message="Saisissez le code de votre application.")
+    return _connecter(email, u, depuis_cache)
+
+
+def _connecter(email, u, depuis_cache=False, detail=""):
+    """Ouvre la session, une fois tous les facteurs présentés."""
+    ouvrir_session(session, email, u)
     session.permanent = True
     # Horodatage de dernière connexion : confort de suivi, jamais un motif
     # d'échec. Une écriture impossible ne doit pas annuler une authentification
@@ -1617,9 +1683,185 @@ def api_login():
         logging.getLogger("auth").warning(
             "connexion : dernière connexion non enregistrée (base indisponible).")
     _tracer("connexion.reussie", email,
-            "profil en cache (base injoignable)" if depuis_cache else "",
+            "profil en cache (base injoignable)" if depuis_cache else detail,
             role=u.get("role") or "user")
     return jsonify(ok=True, name=u.get("name") or "", degrade=depuis_cache)
+
+
+def _second_facteur_valide(u, code):
+    """Vérifie un code ET l'use. « code », « secours », ou None.
+
+    L'usure s'écrit AVANT d'ouvrir : si la base refuse l'écriture, l'exception
+    remonte et la porte reste fermée. Un code qu'on accepterait sans pouvoir le
+    marquer resservirait."""
+    pas = double_facteur.verifier(double_facteur.dechiffrer(u["mfa_secret"]),
+                                  code, u.get("mfa_pas") or 0)
+    if pas:
+        store.update(u["email"], mfa_pas=pas)
+        return "code"
+    reste = double_facteur.consommer_secours(u.get("mfa_secours"), code)
+    if reste is not None:
+        store.update(u["email"], mfa_secours=reste)
+        return "secours"
+    return None
+
+
+@auth_bp.route("/api/auth/mfa", methods=["POST"])
+@comptes_requis
+def api_login_mfa():
+    """Seconde étape de la connexion : le code de l'application, ou un code de
+    secours."""
+    attente = session.get("mfa_en_cours") or {}
+    email = attente.get("email")
+    if not email or time.time() - (attente.get("depuis") or 0) > MFA_ATTENTE_S:
+        session.pop("mfa_en_cours", None)
+        return jsonify(error="Délai dépassé. Saisissez de nouveau votre mot de passe.",
+                       recommencer=True), 401
+    # LE COMPTEUR PORTE SUR LE COMPTE, PAS SUR L'ADRESSE IP. Un million de
+    # codes possibles : qui dispose déjà du mot de passe et de mille adresses
+    # ne doit pas disposer de mille compteurs.
+    key = "mfa:%s" % email
+    if guard.blocked(key, **MFA_ESSAIS):
+        return _refus_cadence("Trop de codes refusés. Réessayez dans quelques minutes.",
+                              key, **MFA_ESSAIS)
+    u = store.get(email)
+    if (not u or not u.get("mfa_secret") or not u.get("approved")
+            or empreinte_session(u) != attente.get("empreinte")):
+        session.pop("mfa_en_cours", None)
+        return jsonify(error="Saisissez de nouveau votre mot de passe.",
+                       recommencer=True), 401
+    try:
+        voie = _second_facteur_valide(u, (request.get_json(silent=True) or {}).get("code"))
+    except double_facteur.SecondFacteurIndisponible as exc:
+        logging.getLogger("auth").error("second facteur : %s", exc)
+        return jsonify(error="La double authentification ne peut pas être vérifiée. "
+                             "Consultez la procédure de secours."), 503
+    if not voie:
+        guard.fail(key)
+        _tracer("connexion.mfa.echec", email, "code refusé", ok=False)
+        return jsonify(error="Code incorrect ou déjà utilisé."), 401
+    guard.clear(key)
+    session.clear()
+    return _connecter(email, u, detail="second facteur : code de secours"
+                      if voie == "secours" else "second facteur")
+
+
+# ── L'ENRÔLEMENT ─────────────────────────────────────────────────────────
+# Chaque geste redemande le mot de passe : une session laissée ouverte ne doit
+# pas suffire à poser — ni surtout à retirer — le second facteur.
+@auth_bp.route("/admin/double-authentification")
+@admin_required
+def page_double_facteur():
+    return _page("admin-double-facteur.html")
+
+
+@auth_bp.route("/api/admin/mfa")
+@admin_required
+def api_mfa_etat():
+    u = current_user()
+    return jsonify(ok=True, active=bool(u.get("mfa_secret")),
+                   secours=double_facteur.codes_restants(u.get("mfa_secours")),
+                   obligatoire=MFA_OBLIGATOIRE)
+
+
+def _mot_de_passe_confirme(u, d):
+    """None si le mot de passe est le bon ; la réponse de refus sinon."""
+    key = "mfa-mdp:%s" % u["email"]
+    if guard.blocked(key, **MFA_ESSAIS):
+        return _refus_cadence("Trop de tentatives. Réessayez dans quelques minutes.",
+                              key, **MFA_ESSAIS)
+    if not check_password_hash(u.get("password_hash") or "", d.get("password") or ""):
+        guard.fail(key)
+        return jsonify(error="Mot de passe incorrect."), 401
+    guard.clear(key)
+    return None
+
+
+@auth_bp.route("/api/admin/mfa/preparer", methods=["POST"])
+@admin_required
+@comptes_requis
+def api_mfa_preparer():
+    """Frappe un secret et le montre. Il ne protège rien tant qu'un premier
+    code n'a pas prouvé que le téléphone l'a bien enregistré."""
+    u = current_user()
+    refus = _mot_de_passe_confirme(u, request.get_json(silent=True) or {})
+    if refus:
+        return refus
+    if u.get("mfa_secret"):
+        return jsonify(error="La double authentification est déjà active."), 409
+    secret = double_facteur.nouveau_secret()
+    try:
+        scelle = double_facteur.chiffrer(secret)
+    except double_facteur.SecondFacteurIndisponible as exc:
+        logging.getLogger("auth").error("second facteur : %s", exc)
+        return jsonify(error="Activation impossible : la clé FLASK_SECRET_KEY n'est "
+                             "pas définie sur le serveur."), 503
+    store.update(u["email"], mfa_attente=scelle)
+    lien = double_facteur.uri(secret, u["email"])
+    return jsonify(ok=True, cle=secret, lien=lien, qr=double_facteur.qr_svg(lien))
+
+
+@auth_bp.route("/api/admin/mfa/activer", methods=["POST"])
+@admin_required
+@comptes_requis
+def api_mfa_activer():
+    u = current_user()
+    key = "mfa:%s" % u["email"]
+    if guard.blocked(key, **MFA_ESSAIS):
+        return _refus_cadence("Trop de codes refusés. Réessayez dans quelques minutes.",
+                              key, **MFA_ESSAIS)
+    if u.get("mfa_secret") or not u.get("mfa_attente"):
+        return jsonify(error="Recommencez l'activation depuis le début."), 409
+    try:
+        secret = double_facteur.dechiffrer(u["mfa_attente"])
+    except double_facteur.SecondFacteurIndisponible:
+        return jsonify(error="Recommencez l'activation depuis le début."), 409
+    pas = double_facteur.verifier(secret, (request.get_json(silent=True) or {}).get("code"))
+    if not pas:
+        guard.fail(key)
+        return jsonify(error="Code incorrect. Vérifiez l'heure de votre téléphone."), 401
+    guard.clear(key)
+    codes, empreintes = double_facteur.nouveaux_codes_secours()
+    store.update(u["email"], mfa_secret=u["mfa_attente"], mfa_attente=None,
+                 mfa_secours=empreintes, mfa_pas=pas)
+    _tracer("mfa.activation", u["email"], role="admin")
+    # Les autres sessions se ferment avec le changement d'empreinte ; celle-ci
+    # vient de présenter les deux facteurs.
+    ouvrir_session(session, u["email"])
+    return jsonify(ok=True, secours=codes)
+
+
+@auth_bp.route("/api/admin/mfa/desactiver", methods=["POST"])
+@admin_required
+@comptes_requis
+def api_mfa_desactiver():
+    u = current_user()
+    d = request.get_json(silent=True) or {}
+    refus = _mot_de_passe_confirme(u, d)
+    if refus:
+        return refus
+    if not u.get("mfa_secret"):
+        return jsonify(error="La double authentification n'est pas active."), 409
+    key = "mfa:%s" % u["email"]
+    if guard.blocked(key, **MFA_ESSAIS):
+        return _refus_cadence("Trop de codes refusés. Réessayez dans quelques minutes.",
+                              key, **MFA_ESSAIS)
+    try:
+        voie = _second_facteur_valide(u, d.get("code"))
+    except double_facteur.SecondFacteurIndisponible:
+        return jsonify(error="Le code ne peut pas être vérifié. Consultez la "
+                             "procédure de secours."), 503
+    if not voie:
+        guard.fail(key)
+        return jsonify(error="Code incorrect ou déjà utilisé."), 401
+    store.update(u["email"], **_MFA_VIDE)
+    _tracer("mfa.desactivation", u["email"], role="admin")
+    ouvrir_session(session, u["email"])
+    return jsonify(ok=True)
+
+
+_MFA_VIDE = {"mfa_secret": None, "mfa_attente": None, "mfa_secours": None,
+             "mfa_pas": None}
 
 
 @auth_bp.route("/api/auth/logout", methods=["POST"])
@@ -1736,7 +1978,7 @@ def _public_user(u):
     return {"email": u.get("email"), "name": u.get("name"), "org": u.get("org"),
             "email_verified": bool(u.get("email_verified")), "approved": bool(u.get("approved")),
             "role": u.get("role") or "user", "created_at": u.get("created_at"),
-            "last_login": u.get("last_login")}
+            "last_login": u.get("last_login"), "mfa": bool(u.get("mfa_secret"))}
 
 
 @auth_bp.route("/admin/comptes")
@@ -1790,6 +2032,11 @@ def api_admin_user_update(email):
         store.update(email, role="admin")
     elif action == "make_user":
         store.update(email, role="user")
+    elif action == "mfa_reset":
+        # Téléphone perdu ET codes de secours perdus : un autre administrateur
+        # retire le second facteur. Le mot de passe, lui, ne change pas.
+        store.update(email, **_MFA_VIDE)
+        _tracer("mfa.retrait", email, "second facteur retiré par un administrateur")
     else:
         return jsonify(error="Action inconnue."), 400
     return jsonify(ok=True, user=_public_user(store.get(email)))
@@ -1831,6 +2078,17 @@ def _bootstrap_admin():
             manquants["email_verified"] = True
         if not u.get("approved"):
             manquants["approved"] = True
+        # LA CLÉ DE SECOURS DU PROPRIÉTAIRE. Téléphone et codes perdus, aucun
+        # autre administrateur : seul l'hébergeur peut encore ouvrir. Qui règle
+        # l'environnement contrôle déjà le déploiement ; cette variable
+        # n'accorde donc rien de nouveau. À RETIRER après usage : tant qu'elle
+        # reste, chaque démarrage efface de nouveau le second facteur.
+        if os.environ.get("ADMIN_MFA_RESET", "").strip() == "1" and u.get("mfa_secret"):
+            manquants.update(_MFA_VIDE)
+            _tracer("mfa.retrait", email, "ADMIN_MFA_RESET au démarrage")
+            logging.getLogger("auth").warning(
+                "second facteur du proprietaire retire (ADMIN_MFA_RESET). "
+                "Supprimer cette variable, puis reactiver la double authentification.")
         if manquants:
             store.update(email, **manquants)
             logging.getLogger("auth").info(

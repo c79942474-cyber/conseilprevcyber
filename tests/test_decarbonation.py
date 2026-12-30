@@ -49,7 +49,7 @@ import datacenter as dc  # noqa: E402
 import decarbonation as dk  # noqa: E402
 import ingenierie_dc as ig  # noqa: E402
 import app as A  # noqa: E402
-from conftest import ADMIN_EMAIL, _assurer_admin  # noqa: E402
+from conftest import connecter, ADMIN_EMAIL, _assurer_admin  # noqa: E402
 
 # Un profil VRAIMENT renseigné : chaque valeur s'écarte du pré-remplissage du
 # formulaire, sans quoi les étapes resteraient bloquées pour cette raison-là et
@@ -70,7 +70,7 @@ def client():
     A.app.config["TESTING"] = True
     c = A.app.test_client()
     with c.session_transaction() as s:
-        s["user_email"] = ADMIN_EMAIL
+        connecter(s, ADMIN_EMAIL)
     return c
 
 

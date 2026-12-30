@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex, nofollow">
+<title>Double authentification — CONSEILPREV Cyber</title>
+<meta name="description" content="Activer ou retirer la double authentification de votre compte administrateur.">
+<link rel="icon" href="/emblem.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/styles.css">
+<style>
+  .dfcard{max-width:620px;background:linear-gradient(180deg,var(--panel),var(--bg2));border:1px solid var(--line);border-radius:16px;padding:26px 28px}
+  .dfcard h2{font-size:19px;margin:0 0 8px}
+  .dfcard p,.dfcard li{font-size:14.5px;line-height:1.6;color:var(--muted)}
+  .dfcard .field{margin:16px 0}
+  .dfcard img.qr{display:block;background:#fff;border-radius:10px;padding:6px;width:220px;max-width:100%;margin:16px 0}
+  .dfcard code{font-family:var(--mono);font-size:14px;color:var(--ink);overflow-wrap:anywhere}
+  .dfcodes{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:16px 0;padding:14px;border:1px solid var(--line);border-radius:10px}
+  .dfrow{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+  .msg{border-radius:9px;padding:11px 14px;font-size:13.5px;margin:0 0 16px;max-width:620px}
+  .msg.err{background:rgba(217,96,58,.12);border:1px solid rgba(217,96,58,.3);color:var(--danger)}
+  .msg.ok{background:rgba(52,211,153,.10);border:1px solid rgba(52,211,153,.3);color:var(--green)}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+  <header>
+    <div class="wrap nav">
+      <div class="brand"><a href="/" class="brand-link"><img src="/emblem.svg" class="brand-mark" width="30" height="30" alt="">CONSEILPREV</a><span class="tag">Cyber</span></div>
+      <div class="spacer"></div>
+      <nav class="links">
+        <a href="/admin">Tableau de bord</a>
+        <a href="/admin/base-connaissance">Base de connaissance</a>
+        <a href="/admin/livrables">Livrables</a>
+        <a href="/admin/clients">Clients</a>
+        <a href="/demo">Cockpit</a>
+        <a href="#" id="logout">Déconnexion</a>
+        <a href="/vos-projets" class="cta-alt">Vos projets</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="page-head" style="padding-bottom:0">
+      <span class="eyebrow"><span class="dot"></span>Administration</span>
+      <h1>Double <span class="grad">authentification</span>.</h1>
+      <p class="lead" style="margin-top:12px">En plus du mot de passe, un code à six chiffres affiché par votre téléphone.</p>
+    </section>
+
+    <section style="padding:22px 0 56px">
+      <div id="msg" class="msg" role="status" hidden></div>
+
+      <div class="dfcard" id="eInactif" hidden>
+        <h2>Activer sur ce compte</h2>
+        <p>Il vous faut une application d'authentification : Microsoft Authenticator, Google Authenticator, FreeOTP ou votre gestionnaire de mots de passe.</p>
+        <form id="fPrep">
+          <div class="field"><label for="mdp1">Votre mot de passe</label><input id="mdp1" type="password" autocomplete="current-password" required></div>
+          <button class="btn btn-p" type="submit">Commencer</button>
+        </form>
+      </div>
+
+      <div class="dfcard" id="eEnrole" hidden>
+        <h2>Enregistrer la clé dans l'application</h2>
+        <p id="tQr">Scannez ce code avec l'application.</p>
+        <img class="qr" id="qr" alt="QR code à scanner avec votre application d'authentification" hidden>
+        <p>Ou saisissez cette clé à la main&nbsp;: <code id="cle"></code></p>
+        <p><a id="lien" style="color:var(--cyan)">Ouvrir l'application sur cet appareil</a></p>
+        <form id="fAct">
+          <div class="field"><label for="code1">Code affiché par l'application</label><input id="code1" inputmode="numeric" autocomplete="one-time-code" maxlength="7" required></div>
+          <button class="btn btn-p" type="submit">Activer</button>
+        </form>
+      </div>
+
+      <div class="dfcard" id="eCodes" hidden>
+        <h2>Vos codes de secours</h2>
+        <p>Chacun remplace une fois votre téléphone. Ils ne seront plus affichés : enregistrez-les hors de cet ordinateur.</p>
+        <div class="dfcodes" id="codes"></div>
+        <div class="dfrow"><button class="btn btn-s" type="button" id="copier">Copier les codes</button><button class="btn btn-p" type="button" id="fini">Je les ai enregistrés</button></div>
+      </div>
+
+      <div class="dfcard" id="eActif" hidden>
+        <h2>Double authentification active</h2>
+        <p>Codes de secours restants&nbsp;: <b id="reste"></b>. Pour en obtenir de nouveaux, retirez puis réactivez la double authentification.</p>
+        <form id="fOff">
+          <div class="field"><label for="mdp2">Votre mot de passe</label><input id="mdp2" type="password" autocomplete="current-password" required></div>
+          <div class="field"><label for="code3">Code de l'application, ou code de secours</label><input id="code3" autocomplete="one-time-code" maxlength="14" required></div>
+          <button class="btn btn-s" type="submit">Retirer la double authentification</button>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <script>
+  (function(){
+    var $=function(i){return document.getElementById(i);}, vues=['eInactif','eEnrole','eCodes','eActif'], liste=[];
+    function voir(v){vues.forEach(function(x){$(x).hidden=x!==v;});}
+    function dire(t,c){var m=$('msg');m.textContent=t||'';m.className='msg '+(c||'ok');m.hidden=!t;}
+    function appel(u,corps){
+      return fetch(u,corps?{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(corps)}:{})
+        .then(function(r){return r.json().then(function(j){
+          if(!r.ok) throw new Error(j.message||j.error||'La demande a échoué.');
+          return j;});});
+    }
+    function etat(){return appel('/api/admin/mfa').then(function(j){
+      $('reste').textContent=j.secours; voir(j.active?'eActif':'eInactif');
+      if(!j.active&&j.obligatoire) dire('La double authentification est exigée pour accéder à l\'administration.','err');
+    }).catch(function(e){dire(e.message,'err');});}
+    function formulaire(id,agir){
+      $(id).addEventListener('submit',function(e){
+        e.preventDefault(); var b=$(id).querySelector('button'); if(b.disabled) return; b.disabled=true; dire('');
+        agir().catch(function(x){dire(x.message,'err');}).then(function(){b.disabled=false;});
+      });
+    }
+    formulaire('fPrep',function(){return appel('/api/admin/mfa/preparer',{password:$('mdp1').value}).then(function(j){
+      $('mdp1').value=''; $('cle').textContent=j.cle.replace(/(.{4})/g,'$1 ').trim(); $('lien').href=j.lien;
+      $('qr').hidden=$('tQr').hidden=!j.qr; if(j.qr) $('qr').src=j.qr; voir('eEnrole'); $('code1').focus(); });});
+    formulaire('fAct',function(){return appel('/api/admin/mfa/activer',{code:$('code1').value}).then(function(j){
+      liste=j.secours; $('codes').textContent=''; liste.forEach(function(c){var x=document.createElement('code');x.textContent=c;$('codes').appendChild(x);});
+      $('qr').removeAttribute('src'); $('cle').textContent=''; $('lien').removeAttribute('href'); $('code1').value='';
+      voir('eCodes'); dire('Double authentification activée. Vos autres sessions ont été fermées.'); });});
+    formulaire('fOff',function(){return appel('/api/admin/mfa/desactiver',{password:$('mdp2').value,code:$('code3').value}).then(function(){
+      $('mdp2').value=$('code3').value=''; return etat().then(function(){dire('Double authentification retirée.');}); });});
+    $('copier').addEventListener('click',function(){navigator.clipboard.writeText(liste.join('\n')).then(function(){dire('Codes copiés.');},function(){dire('Copie refusée par le navigateur : sélectionnez les codes à la main.','err');});});
+    $('fini').addEventListener('click',function(){liste=[];$('codes').textContent='';dire('');etat();});
+    $('logout').addEventListener('click',function(e){e.preventDefault();fetch('/api/auth/logout',{method:'POST'}).then(function(){location.href='/connexion?deconnecte=1';});});
+    etat();
+  })();
+  </script>
+  <script src="/nav.js" defer></script>
+  <script src="/parcours.js" defer></script>
+</body>
+</html>

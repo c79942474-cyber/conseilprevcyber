@@ -16,7 +16,7 @@ claude-agent-sdk>=0.2.157
 # Base de connaissance RAG : extraction de texte des documents chargés (PDF, DOCX).
 # La recherche vectorielle utilise pgvector (extension PostgreSQL) + embeddings
 # Mistral ; repli plein-texte natif PostgreSQL si pgvector est indisponible.
-pypdf==6.16.1
+pypdf==7.2.0
 python-docx==1.1.2
 # Lecture des classeurs Excel (.xlsx / .xlsm) chargés dans la base de connaissance.
 openpyxl==3.1.5
@@ -28,10 +28,13 @@ python-pptx==1.0.2
 # critique du démarrage.
 stripe==15.5.0
 # Export PDF des livrables (Python pur, aucun moteur système requis).
-fpdf2==2.8.7
+fpdf2==2.8.8
 # Chiffrement au repos du dossier marché conservé par projet (ao_projet.py).
 # ÉPINGLÉE EXPRÈS, alors qu'elle est souvent présente par transitivité : rien
 # ici ne la tire, donc rien ne garantissait sa présence en production. Le
 # module refuse d'écrire sans elle plutôt que de stocker en clair — sans cette
 # ligne, la conservation serait donc simplement morte au déploiement.
 cryptography==50.0.0
+# QR code d'enrôlement du second facteur (Python pur). Import différé : sans
+# lui, la clé reste affichée en toutes lettres et se saisit à la main.
+segno==1.6.6

@@ -48,7 +48,7 @@
         body:JSON.stringify({token:token,password:document.getElementById('password').value})})
         .then(function(r){return r.json();})
         .then(function(j){ if(j.ok){ document.getElementById('f').style.display='none';
-            show('Mot de passe modifié ✅ Vous pouvez vous connecter.','ok');
+            show('Mot de passe modifié ✅ Vos sessions ouvertes ont été fermées : connectez-vous.','ok');
             setTimeout(function(){location.href='/connexion';},1800); }
           else { show(j.error||'Erreur.','err'); } })
         .catch(function(){show('Erreur réseau, réessayez.','err');});
