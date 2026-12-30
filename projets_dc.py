@@ -493,13 +493,19 @@ class PostgresProjetsStore:
             for r in lignes or []:
                 if not _valid_id(r.get("id")) or not r.get("proprietaire"):
                     continue
+                # LES MARQUEURS SE COMPTENT SUR LES COLONNES, ils ne se recopient
+                # pas. Écrits à la main, ils étaient restés à treize le jour où
+                # « collaborateurs » a fait la quatorzième : toute reprise
+                # échouait. La mise à jour suit la même liste, sans quoi une
+                # partie des champs d'un projet repris restait ancienne.
+                cols = _COLS.split(",")
                 c.execute(
-                    "INSERT INTO projets_dc (" + _COLS + ") VALUES "
-                    "(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
-                    "ON CONFLICT (id) DO UPDATE SET nom=EXCLUDED.nom,"
-                    "statut=EXCLUDED.statut,phase=EXCLUDED.phase,"
-                    "note=EXCLUDED.note,maj_le=EXCLUDED.maj_le",
-                    tuple(_pour_pg(r).get(k) for k in _COLS.split(",")))
+                    "INSERT INTO projets_dc (" + _COLS + ") VALUES ("
+                    + ",".join(["%s"] * len(cols)) + ") "
+                    "ON CONFLICT (id) DO UPDATE SET "
+                    + ",".join("%s=EXCLUDED.%s" % (k, k) for k in cols
+                               if k not in ("id", "cree_le")),
+                    tuple(_pour_pg(r).get(k) for k in cols))
                 n += 1
         return n
 
@@ -507,13 +513,17 @@ class PostgresProjetsStore:
 def _migrer(mem, pg):
     """Reverse le contenu mémoire dans PostgreSQL quand la base redevient
     joignable. Sans cela, les projets créés pendant une coupure disparaîtraient
-    au redéploiement suivant — silencieusement."""
+    au redéploiement suivant — silencieusement.
+
+    REND (repris, échecs), le couple que `MagasinResilient` attend. Cette
+    fonction ne rendait qu'un nombre : la bascule levait donc à chaque essai,
+    base joignable comprise, et le magasin restait EN MÉMOIRE pour toujours.
+    La protection contre la perte silencieuse était la perte silencieuse."""
     lignes = mem.tous()
     if not lignes:
-        return 0
+        return 0, 0
     n = pg.restaurer(lignes)
-    _log.info("Projets : %d enregistrement(s) reversés en base.", n)
-    return n
+    return n, len(lignes) - n
 
 
 def make_projets_store():
